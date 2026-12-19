@@ -1,0 +1,53 @@
+name: Render Kindle Weather
+on:
+  # The main trigger is outside GitHub: it starts this workflow (workflow_dispatch) every 30 minutes.
+  # You can also start it by hand from the Actions tab.
+  workflow_dispatch:
+  # A safety net in case the outside trigger stops: once every 3 hours, at minute 17
+  # (not at :00 or :30, where the outside trigger runs and where GitHub is busiest).
+  schedule:
+    - cron: '17 */3 * * *'
+
+concurrency:
+  group: render-weather
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  models: read
+
+jobs:
+  screenshot:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Europe/Zagreb
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shot-scraper & imagemagick
+        run: |
+          pip install shot-scraper
+          shot-scraper install
+          sudo apt-get update && sudo apt-get install -y imagemagick
+      - name: Fetch the weather
+        run: python3 scripts/fetch_weather.py
+      - name: Fetch official weather warnings
+        run: python3 scripts/fetch_warnings.py
+      - name: Get text from AI model
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/fetch_ai.py
+      - name: Take screenshot
+        run: |
+          shot-scraper index.html -w 600 -h 800 --timeout 60000 --log-console \
+            --wait-for "document.body.dataset.ready === '1'" -o raw.png
+          convert raw.png -colorspace Gray -depth 8 weather.png
+          rm raw.png
+      - name: Publish PNG (single commit, no history)
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git checkout --orphan tmp
+          git add -A
+          git commit -m "Update weather"
+          git push -f origin HEAD:main
